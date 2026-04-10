@@ -1,0 +1,23 @@
+# Story generator — all runtime dependencies
+
+# --- Core ---
+ollama>=0.4.0
+sqlalchemy>=2.0.0
+
+# --- Async SQLAlchemy ---
+aiosqlite>=0.19.0
+
+# --- FastAPI ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic-settings>=2.0.0
+python-multipart>=0.0.9
+
+# --- Celery ---
+# celery[sqlalchemy] enables sqla+sqlite:// broker + db+sqlite:// result backend.
+# For Redis (enterprise mode), also install: redis>=5.0.0
+celery[sqlalchemy]>=5.3.0
+
+# --- Streamlit frontend ---
+streamlit>=1.40.0
+httpx>=0.27.0
