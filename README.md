@@ -1,6 +1,6 @@
 # Story Generator
 
-A local AI story generation app built with a clean hexagonal architecture. Submit a story prompt through the web UI; the API saves a pending record and hands off generation to a background worker, which calls a local Ollama model and updates the database. The UI polls until the story is ready.
+A local AI story generation app built with a clean hexagonal architecture. Submit a story prompt through the web UI; the API saves a pending record and hands off generation to a background worker, which calls a local Ollama model and updates the database. Once generation completes, a Named Entity Recognition (NER) pass runs automatically — entities are stored per story and surfaced in the API, CLI, and Streamlit UI.
 
 ---
 
@@ -38,11 +38,11 @@ The project follows **hexagonal (ports and adapters) architecture**, also known 
 │                   (application/)                            │
 └──────────┬─────────────────────────────┬────────────────────┘
            │ calls                       │ calls
-┌──────────▼──────────┐       ┌──────────▼──────────────────┐
-│    Domain Layer     │       │    Infrastructure Layer      │
-│ Entities · Ports    │◄──────│ SQLAlchemy · Ollama · Celery │
-│   (domain/)         │       │    (infrastructure/ · workers/)│
-└─────────────────────┘       └─────────────────────────────┘
+┌──────────▼──────────┐       ┌──────────▼──────────────────────────┐
+│    Domain Layer     │       │         Infrastructure Layer         │
+│ Entities · Ports    │◄──────│ SQLAlchemy · Ollama · spaCy · Celery │
+│   (domain/)         │       │   (infrastructure/ · workers/)       │
+└─────────────────────┘       └──────────────────────────────────────┘
 ```
 
 ### Dependency Rules
@@ -57,7 +57,7 @@ The project follows **hexagonal (ports and adapters) architecture**, also known 
 
 ### Story Lifecycle
 
-Every story goes through a defined status pipeline:
+Every story goes through a defined status pipeline, followed by an automatic NER pass:
 
 ```
 POST /stories
@@ -68,13 +68,14 @@ POST /stories
      ▼
 [generating]  ──► Ollama model called
      │
-     ├── success ──► [completed]
+     ├── success ──► [completed] ──► NER pass ──► entities saved to DB
      └── failure ──► [failed]
 ```
 
 1. **FastAPI** receives the request, validates the prompt, saves a `pending` story record, and immediately enqueues a Celery task — returning the story ID to the client.
 2. **Celery worker** picks up the task, loads the story from the database, calls the Ollama adapter, and updates the record with the generated content.
-3. **Streamlit frontend** polls `GET /stories/{id}` every 2 seconds until the status is `completed` or `failed`.
+3. **NER** runs in the same worker session after generation completes. `SpacyNERAdapter` extracts entities and writes them to the `story_entities` table. A NER failure is logged but does not fail the story.
+4. **Streamlit frontend** polls `GET /stories/{id}` every 2 seconds until the status is `completed` or `failed`, then renders the story and its named entities.
 
 ---
 
@@ -90,6 +91,7 @@ POST /stories
 | ORM | SQLAlchemy 2.0 (async engine) |
 | Config | Pydantic Settings |
 | LLM | Ollama (local models) |
+| NER | spaCy CPU (`en_core_web_sm`) |
 | Frontend | Streamlit |
 | HTTP client | HTTPX |
 
@@ -101,34 +103,36 @@ POST /stories
 fun-with-sql/
 │
 ├── domain/                     # Core business rules — no framework imports
-│   ├── entities.py             # Story dataclass (id, prompt, content, model, status, task_id)
-│   └── interfaces.py           # Abstract ports: StoryRepositoryPort, StoryGeneratorPort
+│   ├── entities.py             # Story + NamedEntity dataclasses
+│   └── interfaces.py           # Abstract ports: StoryRepositoryPort, StoryGeneratorPort, NERPort
 │
 ├── application/                # Use cases — orchestrate domain + ports
 │   └── use_cases.py
 │       ├── CreatePendingStoryUseCase   # Used by FastAPI: save pending record
 │       ├── GenerateStoryUseCase        # Used by Celery: load → generate → update
-│       └── GenerateAndSaveStoryUseCase # Used by CLI: one-shot generate + save
+│       ├── GenerateAndSaveStoryUseCase # Used by CLI: one-shot generate + save
+│       └── RunNERUseCase               # Used by Celery + CLI: extract entities → save
 │
 ├── infrastructure/             # Concrete adapters — implements domain ports
 │   ├── database.py             # Async SQLAlchemy engine + sessionmaker + init_db()
-│   ├── models.py               # StoryORM — SQLAlchemy mapped class
+│   ├── models.py               # StoryORM + StoryEntityORM — SQLAlchemy mapped classes
 │   ├── repository.py           # AsyncSQLiteStoryRepository (implements StoryRepositoryPort)
-│   └── ollama_adapter.py       # OllamaStoryGenerator (implements StoryGeneratorPort)
+│   ├── ollama_adapter.py       # OllamaStoryGenerator (implements StoryGeneratorPort)
+│   └── spacy_adapter.py        # SpacyNERAdapter (implements NERPort)
 │
 ├── interface/                  # FastAPI presentation layer
 │   ├── api.py                  # FastAPI app + lifespan (calls init_db on startup)
-│   ├── schemas.py              # Pydantic v2 request/response models
+│   ├── schemas.py              # Pydantic v2 request/response models (incl. NamedEntityResponse)
 │   ├── dependencies.py         # get_db() + get_story_repo() FastAPI dependencies
 │   └── routes/
 │       └── stories.py          # POST /stories, GET /stories, GET /stories/{id}
 │
 ├── workers/                    # Celery task layer
 │   ├── celery_app.py           # Celery app configuration (broker, timeouts, pool)
-│   └── tasks.py                # generate_story_task — wraps async logic via asyncio.run()
+│   └── tasks.py                # generate_story_task — generation + NER in one session
 │
 ├── frontend/
-│   └── app.py                  # Streamlit UI (generate, poll, browse)
+│   └── app.py                  # Streamlit UI (generate, poll, browse, display entities)
 │
 ├── main.py                     # CLI entry point (generate / list / view)
 ├── config.py                   # Pydantic Settings — reads from .env
@@ -163,6 +167,9 @@ conda activate stories
 
 # 3. Install dependencies
 pip install -r requirements.txt
+
+# 4. Download the spaCy NER model (CPU, ~12 MB)
+python -m spacy download en_core_web_sm
 ```
 
 ---
@@ -218,7 +225,7 @@ Interactive API docs are at [http://localhost:8000/docs](http://localhost:8000/d
 
 ### `POST /stories/`
 
-Submit a new story prompt. Returns immediately with a `202 Accepted` response. Generation happens asynchronously in the Celery worker.
+Submit a new story prompt. Returns immediately with a `202 Accepted` response. Generation and NER happen asynchronously in the Celery worker.
 
 **Request body:**
 ```json
@@ -237,7 +244,8 @@ Submit a new story prompt. Returns immediately with a `202 Accepted` response. G
   "model": "cogito:latest",
   "status": "pending",
   "task_id": "fdc3d728-...",
-  "created_at": "2026-04-09T20:07:00"
+  "created_at": "2026-04-09T20:07:00",
+  "entities": []
 }
 ```
 
@@ -247,7 +255,7 @@ Poll `GET /stories/{id}` until `status` is `completed`.
 
 ### `GET /stories/`
 
-Returns a list of all stories (abbreviated, no content body).
+Returns a list of all stories (abbreviated, no content or entities).
 
 **Response `200`:**
 ```json
@@ -266,7 +274,7 @@ Returns a list of all stories (abbreviated, no content body).
 
 ### `GET /stories/{story_id}`
 
-Returns the full story record including generated content.
+Returns the full story record including generated content and named entities.
 
 **Response `200`:**
 ```json
@@ -277,7 +285,11 @@ Returns the full story record including generated content.
   "model": "cogito:latest",
   "status": "completed",
   "task_id": "fdc3d728-...",
-  "created_at": "2026-04-09T20:07:00"
+  "created_at": "2026-04-09T20:07:00",
+  "entities": [
+    { "text": "Maine", "label": "GPE", "start_char": 42, "end_char": 47 },
+    { "text": "three nights", "label": "DATE", "start_char": 91, "end_char": 103 }
+  ]
 }
 ```
 
@@ -287,17 +299,35 @@ Returns the full story record including generated content.
 
 ## CLI Reference
 
-The original CLI still works alongside the web stack.
+The CLI works alongside the web stack. The `generate` command runs NER automatically after saving the story and prints a summary grouped by entity type. The `view` command displays entities for any previously generated story.
 
 ```bash
-# Generate a story (blocks until Ollama responds — no Celery)
+# Generate a story (blocks until Ollama responds — no Celery), then runs NER
 python main.py generate --prompt "A robot who learns to paint" --model cogito:latest
 
 # List all saved stories
 python main.py list
 
-# View a specific story by UUID
+# View a specific story by UUID (shows content + named entities)
 python main.py view <story-id>
+```
+
+Example output from `generate`:
+
+```
+============================================================
+The robot's first brushstroke was an accident...
+============================================================
+
+Saved. Story ID: 3f2e1a...
+
+Running NER analysis...
+
+Named Entities (8):
+  DATE: three years, last Tuesday
+  GPE: Tokyo
+  PERSON: Dr. Reyes
+  WORK_OF_ART: The Blue Canvas
 ```
 
 ---
@@ -327,6 +357,24 @@ class OpenAIStoryGenerator(StoryGeneratorPort):
 ```
 
 Then inject it in `workers/tasks.py` instead of `OllamaStoryGenerator` — the use case and repository are untouched.
+
+---
+
+### Swapping the NER Model
+
+`SpacyNERAdapter` accepts any spaCy pipeline name. To use a larger, more accurate model:
+
+```bash
+python -m spacy download en_core_web_trf   # transformer-based, GPU-optional
+```
+
+Then change the constructor argument in `workers/tasks.py` and `main.py`:
+
+```python
+_ner_adapter = SpacyNERAdapter(model="en_core_web_trf")
+```
+
+To replace spaCy entirely, implement `NERPort` from `domain/interfaces.py` in a new adapter class and inject it in the same two places.
 
 ---
 
@@ -422,7 +470,7 @@ def summarize_story_task(self: Task, story_id: str) -> dict:
 
 ### Migrating the Database Schema
 
-`init_db()` calls `create_all`, which creates missing tables but does **not** alter existing ones. When you add new columns to `StoryORM`, run a one-time migration manually:
+`init_db()` calls `create_all`, which creates missing tables but does **not** alter existing ones. New tables (like `story_entities`) are created automatically on next startup. When you add new **columns** to an existing table, run a one-time migration manually:
 
 ```bash
 python -c "
@@ -481,6 +529,24 @@ CELERY_BROKER_URL=redis://:password@your-host:6379/0
 ---
 
 ## Troubleshooting
+
+### `spaCy model 'en_core_web_sm' not found`
+
+The NER model has not been downloaded. Run:
+
+```bash
+python -m spacy download en_core_web_sm
+```
+
+Then restart the Celery worker (the model is loaded once at worker startup).
+
+---
+
+### `no such table: story_entities`
+
+The `story_entities` table was added after your `stories.db` was created, but `init_db()` should create it automatically on next startup. If it doesn't, check that `StoryEntityORM` is imported in `infrastructure/models.py` and that `init_db()` is being called.
+
+---
 
 ### `no such column: stories.status`
 
