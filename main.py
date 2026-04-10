@@ -10,10 +10,24 @@ import asyncio
 import sys
 from uuid import UUID
 
-from application.use_cases import GenerateAndSaveStoryUseCase
+from application.use_cases import GenerateAndSaveStoryUseCase, RunNERUseCase
+from domain.entities import NamedEntity
 from infrastructure.database import AsyncSessionLocal, init_db
 from infrastructure.ollama_adapter import OllamaStoryGenerator
 from infrastructure.repository import AsyncSQLiteStoryRepository
+from infrastructure.spacy_adapter import SpacyNERAdapter
+
+
+def _print_entities(entities: list[NamedEntity]) -> None:
+    if not entities:
+        return
+    by_label: dict[str, list[str]] = {}
+    for e in entities:
+        by_label.setdefault(e.label, []).append(e.text)
+    print(f"\nNamed Entities ({len(entities)}):")
+    for label, texts in sorted(by_label.items()):
+        unique = list(dict.fromkeys(texts))
+        print(f"  {label}: {', '.join(unique)}")
 
 
 async def cmd_generate(args: argparse.Namespace) -> None:
@@ -33,10 +47,19 @@ async def cmd_generate(args: argparse.Namespace) -> None:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
 
-    print("=" * 60)
-    print(story.content)
-    print("=" * 60)
-    print(f"\nSaved. Story ID: {story.id}")
+        print("=" * 60)
+        print(story.content)
+        print("=" * 60)
+        print(f"\nSaved. Story ID: {story.id}")
+
+        print("\nRunning NER analysis...")
+        try:
+            ner = SpacyNERAdapter()
+            ner_use_case = RunNERUseCase(ner, repository)
+            story = await ner_use_case.execute(story.id)
+            _print_entities(story.entities)
+        except Exception as exc:
+            print(f"Warning: NER analysis failed: {exc}", file=sys.stderr)
 
 
 async def cmd_list(_args: argparse.Namespace) -> None:
@@ -79,6 +102,7 @@ async def cmd_view(args: argparse.Namespace) -> None:
     print("\n" + "=" * 60)
     print(story.content)
     print("=" * 60)
+    _print_entities(story.entities)
 
 
 def main() -> None:

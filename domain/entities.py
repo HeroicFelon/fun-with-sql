@@ -4,6 +4,14 @@ from uuid import UUID, uuid4
 
 
 @dataclass
+class NamedEntity:
+    text: str
+    label: str
+    start_char: int
+    end_char: int
+
+
+@dataclass
 class Story:
     prompt: str
     model: str
@@ -12,3 +20,4 @@ class Story:
     content: str = ""           # empty until generation completes
     status: str = "pending"     # pending | generating | completed | failed
     task_id: str | None = None  # Celery task ID, set after enqueueing
+    entities: list[NamedEntity] = field(default_factory=list)

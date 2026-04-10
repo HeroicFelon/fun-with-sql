@@ -1,12 +1,17 @@
 from abc import ABC, abstractmethod
 from uuid import UUID
 
-from domain.entities import Story
+from domain.entities import NamedEntity, Story
 
 
 class StoryGeneratorPort(ABC):
     @abstractmethod
     def generate(self, prompt: str, model: str) -> str: ...
+
+
+class NERPort(ABC):
+    @abstractmethod
+    def extract(self, text: str) -> list[NamedEntity]: ...
 
 
 class StoryRepositoryPort(ABC):
@@ -21,3 +26,6 @@ class StoryRepositoryPort(ABC):
 
     @abstractmethod
     async def update(self, story: Story) -> Story: ...
+
+    @abstractmethod
+    async def save_entities(self, story_id: UUID, entities: list[NamedEntity]) -> None: ...

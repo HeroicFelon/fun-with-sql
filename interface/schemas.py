@@ -16,6 +16,13 @@ class StoryCreateRequest(BaseModel):
         return v.strip()
 
 
+class NamedEntityResponse(BaseModel):
+    text: str
+    label: str
+    start_char: int
+    end_char: int
+
+
 class StoryResponse(BaseModel):
     id: UUID
     prompt: str
@@ -24,6 +31,7 @@ class StoryResponse(BaseModel):
     status: str
     task_id: str | None
     created_at: datetime
+    entities: list[NamedEntityResponse] = []
 
     model_config = {"from_attributes": True}
 

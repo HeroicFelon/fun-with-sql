@@ -10,6 +10,19 @@ st.title("Story Generator")
 
 page = st.sidebar.radio("Navigate", ["Generate Story", "Browse Stories"])
 
+
+def _render_entities(entities: list[dict]) -> None:
+    if not entities:
+        return
+    by_label: dict[str, list[str]] = {}
+    for e in entities:
+        by_label.setdefault(e["label"], []).append(e["text"])
+    with st.expander(f"Named Entities ({len(entities)})", expanded=True):
+        for label, texts in sorted(by_label.items()):
+            unique = list(dict.fromkeys(texts))
+            st.write(f"**{label}**: {', '.join(unique)}")
+
+
 # ---------- Generate Story Page ----------
 if page == "Generate Story":
     st.header("Generate a New Story")
@@ -45,6 +58,7 @@ if page == "Generate Story":
 
             status_placeholder = st.empty()
             content_placeholder = st.empty()
+            completed_story = None
 
             # Poll until completed, failed, or timeout (4 minutes)
             for _ in range(120):
@@ -62,6 +76,7 @@ if page == "Generate Story":
                 if status == "completed":
                     content_placeholder.markdown("---")
                     content_placeholder.markdown(story["content"])
+                    completed_story = story
                     break
                 elif status == "failed":
                     status_placeholder.error("Story generation failed.")
@@ -70,6 +85,9 @@ if page == "Generate Story":
                 time.sleep(2)
             else:
                 status_placeholder.warning("Timed out waiting for story generation.")
+
+            if completed_story:
+                _render_entities(completed_story.get("entities", []))
 
 # ---------- Browse Stories Page ----------
 elif page == "Browse Stories":
@@ -122,6 +140,7 @@ elif page == "Browse Stories":
         if story["status"] == "completed":
             st.markdown("**Story:**")
             st.markdown(story["content"])
+            _render_entities(story.get("entities", []))
         elif story["status"] == "pending":
             st.warning("This story is queued for generation.")
         elif story["status"] == "generating":

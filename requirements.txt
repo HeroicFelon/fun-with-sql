@@ -18,6 +18,10 @@ python-multipart>=0.0.9
 # For Redis (enterprise mode), also install: redis>=5.0.0
 celery[sqlalchemy]>=5.3.0
 
+# --- NER ---
+# After installing, download the model: python -m spacy download en_core_web_sm
+spacy>=3.7.0
+
 # --- Streamlit frontend ---
 streamlit>=1.40.0
 httpx>=0.27.0

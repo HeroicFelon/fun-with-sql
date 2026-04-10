@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from domain.entities import Story
-from domain.interfaces import StoryGeneratorPort, StoryRepositoryPort
+from domain.interfaces import NERPort, StoryGeneratorPort, StoryRepositoryPort
 
 
 class CreatePendingStoryUseCase:
@@ -64,3 +64,22 @@ class GenerateAndSaveStoryUseCase:
         content = self._generator.generate(prompt, model)
         story = Story(prompt=prompt, content=content, model=model, status="completed")
         return await self._repository.save(story)
+
+
+class RunNERUseCase:
+    """Extracts named entities from a completed story and persists them."""
+
+    def __init__(self, ner: NERPort, repository: StoryRepositoryPort) -> None:
+        self._ner = ner
+        self._repository = repository
+
+    async def execute(self, story_id: UUID) -> Story:
+        story = await self._repository.get_by_id(story_id)
+        if story is None:
+            raise ValueError(f"Story {story_id} not found.")
+        if not story.content:
+            raise ValueError(f"Story {story_id} has no content to analyze.")
+        entities = self._ner.extract(story.content)
+        await self._repository.save_entities(story_id, entities)
+        story.entities = entities
+        return story

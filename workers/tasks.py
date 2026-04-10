@@ -4,13 +4,16 @@ from uuid import UUID
 
 from celery import Task
 
-from application.use_cases import GenerateStoryUseCase
+from application.use_cases import GenerateStoryUseCase, RunNERUseCase
 from infrastructure.database import AsyncSessionLocal
 from infrastructure.ollama_adapter import OllamaStoryGenerator
 from infrastructure.repository import AsyncSQLiteStoryRepository
+from infrastructure.spacy_adapter import SpacyNERAdapter
 from workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+_ner_adapter = SpacyNERAdapter()
 
 
 class _BaseTask(Task):
@@ -45,4 +48,11 @@ async def _async_generate(story_id: str) -> None:
         repo = AsyncSQLiteStoryRepository(session)
         generator = OllamaStoryGenerator()
         use_case = GenerateStoryUseCase(generator, repo)
-        await use_case.execute(UUID(story_id))
+        story = await use_case.execute(UUID(story_id))
+
+        if story.status == "completed":
+            try:
+                ner_use_case = RunNERUseCase(_ner_adapter, repo)
+                await ner_use_case.execute(UUID(story_id))
+            except Exception:
+                logger.exception("NER failed for story %s — continuing without entities.", story_id)

@@ -5,10 +5,19 @@ from fastapi import APIRouter, Depends, HTTPException
 from application.use_cases import CreatePendingStoryUseCase
 from infrastructure.repository import AsyncSQLiteStoryRepository
 from interface.dependencies import get_story_repo
-from interface.schemas import StoryCreateRequest, StoryListItem, StoryResponse
+from interface.schemas import NamedEntityResponse, StoryCreateRequest, StoryListItem, StoryResponse
 from workers.tasks import generate_story_task
 
 router = APIRouter()
+
+
+def _entity_responses(story) -> list[NamedEntityResponse]:
+    return [
+        NamedEntityResponse(
+            text=e.text, label=e.label, start_char=e.start_char, end_char=e.end_char
+        )
+        for e in story.entities
+    ]
 
 
 @router.post("/", response_model=StoryResponse, status_code=202)
@@ -31,6 +40,7 @@ async def create_story(
         status=story.status,
         task_id=story.task_id,
         created_at=story.created_at,
+        entities=_entity_responses(story),
     )
 
 
@@ -67,4 +77,5 @@ async def get_story(
         status=story.status,
         task_id=story.task_id,
         created_at=story.created_at,
+        entities=_entity_responses(story),
     )
