@@ -1,12 +1,17 @@
-# Story Generator
+# Story Generator + OSINT Intelligence Lab
 
-A local AI story generation app built with a clean hexagonal architecture. Submit a story prompt through the web UI; the API saves a pending record and hands off generation to a background worker, which calls a local Ollama model and updates the database. Once generation completes, a Named Entity Recognition (NER) pass runs automatically — entities are stored per story and surfaced in the API, CLI, and Streamlit UI.
+A local AI story generation app **and** a Python-first OSINT / research-intelligence platform, both built on the same clean hexagonal architecture.
+
+**Story Generator**: Submit a story prompt through the web UI; the API saves a pending record and hands off generation to a background worker, which calls a local Ollama model and updates the database. Once generation completes, a Named Entity Recognition (NER) pass runs automatically — entities are stored per story and surfaced in the API, CLI, and Streamlit UI.
+
+**OSINT Intelligence Lab** (Phase 0/1): Ingests open scientific literature from arXiv and CrossRef, normalises documents into a common schema, runs a keyword-based dual-use risk classifier, and exposes the results through a REST API and an analyst-friendly Streamlit dashboard. Designed as a modular, plugin-based threat-intelligence platform that can grow to full Phase 4 capabilities (see roadmap below).
 
 ---
 
 ## Table of Contents
 
 - [Architecture Overview](#architecture-overview)
+- [OSINT Lab Overview](#osint-lab-overview)
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [Prerequisites](#prerequisites)
@@ -14,6 +19,7 @@ A local AI story generation app built with a clean hexagonal architecture. Submi
 - [Configuration](#configuration)
 - [Running the Application](#running-the-application)
 - [API Reference](#api-reference)
+- [OSINT API Reference](#osint-api-reference)
 - [CLI Reference](#cli-reference)
 - [Developer Guide](#developer-guide)
 - [Upgrading to Redis (Enterprise Mode)](#upgrading-to-redis-enterprise-mode)
@@ -79,6 +85,74 @@ POST /stories
 
 ---
 
+## OSINT Lab Overview
+
+The OSINT Intelligence Lab is layered on top of the existing hexagonal architecture using the same dependency rules. All OSINT-specific files are clearly namespaced (`osint_*`) so they never collide with the Story Generator.
+
+### OSINT Pipeline
+
+```
+Open Data Sources (arXiv, CrossRef, …)
+          │  collect()
+          ▼
+[Ingestion] ──► Deduplication ──► RawDocument persisted
+          │
+          ▼
+[Dual-Use Classifier] ──► ThreatSignal persisted + document risk label updated
+          │
+          ▼
+[REST API / Streamlit Dashboard] ──► Analyst review
+```
+
+1. **Ingest** (`POST /osint/ingest`): Calls the collector plugin(s) for the given query, deduplicates by `(source, external_id)`, and stores new documents.
+2. **Classify** (`POST /osint/classify`): Runs the keyword-based dual-use classifier on all unclassified documents, storing `ThreatSignal` records and updating each document's `dual_use_risk` level.
+3. **Browse** (`GET /osint/documents/`, `GET /osint/threat-signals/`): Paginated, filtered views of the intelligence store.
+4. **Background ingestion** (Celery): `ingest_documents_task` ingests *and* classifies in one worker session.
+
+### Ethics and Dual-Use Guardrails
+
+- Every `ThreatSignal` records the exact keywords (`indicators`) that triggered it so analysts can verify or dismiss it quickly.
+- `requires_review=True` is set on `high` and `critical` signals — the system does **not** take any automated action; a human analyst is always in the loop.
+- The classifier is named `KeywordDualUseClassifier` and its limitations (false positives, vocabulary gaps) are documented in the source file.
+
+### Adding a New Data Source
+
+Create a class in `infrastructure/collectors/` that implements `DocumentCollectorPort`:
+
+```python
+# infrastructure/collectors/pubmed_collector.py
+from domain.osint_interfaces import DocumentCollectorPort
+from domain.osint_entities import RawDocument
+
+class PubMedCollector(DocumentCollectorPort):
+    source_name = "pubmed"
+
+    def collect(self, query: str, max_results: int = 20) -> list[RawDocument]:
+        # Call the PubMed E-utilities API …
+        ...
+```
+
+Then register it in `infrastructure/collectors/__init__.py`:
+
+```python
+from infrastructure.collectors.pubmed_collector import PubMedCollector
+CollectorRegistry.register(PubMedCollector())
+```
+
+No other code needs to change.
+
+### Roadmap
+
+| Phase | Status | Key capabilities |
+|---|---|---|
+| 0 — Research & seed | ✅ | arXiv + CrossRef collectors, dual-use keyword classifier |
+| 1 — Core MVP | ✅ | REST API, Streamlit dashboard, Celery ingestion task |
+| 2 — Priority Tracker | 🔜 | Grant sources (NIH, NSF), term extraction, trend charts |
+| 3 — Influence & Forecasting | 🔜 | Citation graphs, co-authorship networks, time-series models |
+| 4 — Strategic Framework | 🔜 | Rule engine, scenario views, LLM-assisted analyst summaries |
+
+---
+
 ## Tech Stack
 
 | Concern | Technology |
@@ -94,6 +168,8 @@ POST /stories
 | NER | spaCy CPU (`en_core_web_sm`) |
 | Frontend | Streamlit |
 | HTTP client | HTTPX |
+| OSINT collectors | arXiv Atom API, CrossRef REST API |
+| Dual-use classifier | Keyword dictionary (Phase 1), extensible to ML (Phase 3) |
 
 ---
 
@@ -102,42 +178,51 @@ POST /stories
 ```
 fun-with-sql/
 │
-├── domain/                     # Core business rules — no framework imports
-│   ├── entities.py             # Story + NamedEntity dataclasses
-│   └── interfaces.py           # Abstract ports: StoryRepositoryPort, StoryGeneratorPort, NERPort
+├── domain/                         # Core business rules — no framework imports
+│   ├── entities.py                 # Story + NamedEntity dataclasses
+│   ├── interfaces.py               # Ports: StoryRepositoryPort, StoryGeneratorPort, NERPort
+│   ├── osint_entities.py           # RawDocument + ThreatSignal dataclasses
+│   └── osint_interfaces.py         # Ports: DocumentRepositoryPort, DocumentCollectorPort, DualUseClassifierPort
 │
-├── application/                # Use cases — orchestrate domain + ports
-│   └── use_cases.py
-│       ├── CreatePendingStoryUseCase   # Used by FastAPI: save pending record
-│       ├── GenerateStoryUseCase        # Used by Celery: load → generate → update
-│       ├── GenerateAndSaveStoryUseCase # Used by CLI: one-shot generate + save
-│       └── RunNERUseCase               # Used by Celery + CLI: extract entities → save
+├── application/                    # Use cases — orchestrate domain + ports
+│   ├── use_cases.py                # Story use cases
+│   └── osint_use_cases.py          # Ingest, Classify, List, Stats use cases
 │
-├── infrastructure/             # Concrete adapters — implements domain ports
-│   ├── database.py             # Async SQLAlchemy engine + sessionmaker + init_db()
-│   ├── models.py               # StoryORM + StoryEntityORM — SQLAlchemy mapped classes
-│   ├── repository.py           # AsyncSQLiteStoryRepository (implements StoryRepositoryPort)
-│   ├── ollama_adapter.py       # OllamaStoryGenerator (implements StoryGeneratorPort)
-│   └── spacy_adapter.py        # SpacyNERAdapter (implements NERPort)
+├── infrastructure/                 # Concrete adapters — implements domain ports
+│   ├── database.py                 # Async SQLAlchemy engine + sessionmaker + init_db()
+│   ├── models.py                   # StoryORM + StoryEntityORM
+│   ├── repository.py               # AsyncSQLiteStoryRepository
+│   ├── ollama_adapter.py           # OllamaStoryGenerator
+│   ├── spacy_adapter.py            # SpacyNERAdapter
+│   ├── osint_models.py             # DocumentORM + ThreatSignalORM
+│   ├── osint_repository.py         # AsyncDocumentRepository
+│   ├── dual_use_classifier.py      # KeywordDualUseClassifier
+│   └── collectors/
+│       ├── __init__.py             # Auto-registers all built-in collectors
+│       ├── base.py                 # CollectorRegistry
+│       ├── arxiv_collector.py      # arXiv Atom API connector
+│       └── crossref_collector.py  # CrossRef REST API connector
 │
-├── interface/                  # FastAPI presentation layer
-│   ├── api.py                  # FastAPI app + lifespan (calls init_db on startup)
-│   ├── schemas.py              # Pydantic v2 request/response models (incl. NamedEntityResponse)
-│   ├── dependencies.py         # get_db() + get_story_repo() FastAPI dependencies
+├── interface/                      # FastAPI presentation layer
+│   ├── api.py                      # FastAPI app + lifespan
+│   ├── schemas.py                  # Story Pydantic models
+│   ├── osint_schemas.py            # OSINT Pydantic models
+│   ├── dependencies.py             # FastAPI dependency injection
 │   └── routes/
-│       └── stories.py          # POST /stories, GET /stories, GET /stories/{id}
+│       ├── stories.py              # POST /stories, GET /stories, GET /stories/{id}
+│       └── osint.py                # POST /osint/ingest, GET /osint/documents/, …
 │
-├── workers/                    # Celery task layer
-│   ├── celery_app.py           # Celery app configuration (broker, timeouts, pool)
-│   └── tasks.py                # generate_story_task — generation + NER in one session
+├── workers/                        # Celery task layer
+│   ├── celery_app.py               # Celery configuration
+│   └── tasks.py                    # generate_story_task + ingest_documents_task
 │
 ├── frontend/
-│   └── app.py                  # Streamlit UI (generate, poll, browse, display entities)
+│   └── app.py                      # Streamlit UI (Story Generator + OSINT Dashboard)
 │
-├── main.py                     # CLI entry point (generate / list / view)
-├── config.py                   # Pydantic Settings — reads from .env
+├── main.py                         # CLI entry point
+├── config.py                       # Pydantic Settings — reads from .env
 ├── requirements.txt
-└── .env.example                # Copy to .env to configure
+└── .env.example
 ```
 
 ---
@@ -189,6 +274,8 @@ The defaults work out of the box for local development — no extra services nee
 | `DATABASE_URL` | `sqlite+aiosqlite:///stories.db` | Async SQLite database path |
 | `CELERY_BROKER_URL` | `sqla+sqlite:///celery_broker.db` | Celery broker — SQLite locally, Redis for enterprise |
 | `CELERY_RESULT_BACKEND` | `db+sqlite:///celery_results.db` | Celery result backend |
+| `OSINT_WATCH_TOPICS` | `dual use research,gain of function,synthetic biology,autonomous weapons` | Comma-separated topics for scheduled ingestion |
+| `OSINT_MAX_RESULTS_PER_SOURCE` | `20` | Max docs fetched per source per scheduled run |
 | `DEFAULT_MODEL` | `cogito:latest` | Default Ollama model |
 | `API_HOST` | `127.0.0.1` | FastAPI bind host |
 | `API_PORT` | `8000` | FastAPI bind port |
@@ -294,6 +381,80 @@ Returns the full story record including generated content and named entities.
 ```
 
 **Response `404`:** Story not found.
+
+---
+
+## OSINT API Reference
+
+All OSINT endpoints are under the `/osint` prefix. Interactive docs: [http://localhost:8000/docs#/osint](http://localhost:8000/docs#/osint).
+
+### `POST /osint/ingest`
+
+Fetch documents matching a query from one or more sources, deduplicate, and persist.
+
+**Request body:**
+```json
+{
+  "query": "gain of function virology",
+  "sources": ["arxiv", "crossref"],
+  "max_per_source": 20
+}
+```
+
+**Response `202`:**
+```json
+{
+  "ingested": 12,
+  "skipped": 3,
+  "errors": [],
+  "document_ids": ["uuid1", "uuid2", "…"]
+}
+```
+
+---
+
+### `POST /osint/classify`
+
+Run the dual-use keyword classifier on all unclassified documents. Produces `ThreatSignal` records and updates each document's `dual_use_risk` label.
+
+**Response `202`:**
+```json
+{ "classified": 12, "total_signals_generated": 4 }
+```
+
+---
+
+### `GET /osint/documents/`
+
+Paginated list of ingested documents. Supports query params: `source`, `domain`, `severity`, `limit`, `offset`.
+
+---
+
+### `GET /osint/documents/{document_id}`
+
+Full document record including abstract, keywords, metadata, and associated threat signals.
+
+---
+
+### `GET /osint/threat-signals/`
+
+Paginated list of threat signals. Supports query params: `severity` (`low|medium|high|critical`), `signal_type` (`biological|chemical|nuclear|cyber|autonomous_weapons`), `limit`, `offset`.
+
+---
+
+### `GET /osint/stats`
+
+Dashboard aggregates: total documents, total signals, severity breakdown, and the five most recent high/critical signals.
+
+---
+
+### `GET /osint/sources`
+
+Returns the names of all registered data source collectors.
+
+```json
+{ "sources": ["arxiv", "crossref"] }
+```
 
 ---
 

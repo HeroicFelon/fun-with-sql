@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     API_HOST: str = "127.0.0.1"
     API_PORT: int = 8000
 
+    # OSINT Intelligence Lab
+    # Comma-separated list of default topics to watch (used for scheduled ingestion)
+    OSINT_WATCH_TOPICS: str = "dual use research,gain of function,synthetic biology,autonomous weapons"
+    # Default max results per source per scheduled ingestion run
+    OSINT_MAX_RESULTS_PER_SOURCE: int = 20
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 

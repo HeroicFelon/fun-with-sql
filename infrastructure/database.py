@@ -15,6 +15,7 @@ class Base(DeclarativeBase):
 
 async def init_db() -> None:
     from infrastructure.models import StoryORM  # noqa: F401 — registers the model
+    from infrastructure.osint_models import DocumentORM, ThreatSignalORM  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
