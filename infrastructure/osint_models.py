@@ -6,7 +6,7 @@ These are the persistence layer representations of :class:`RawDocument` and
 existing Story models so ``init_db()`` creates all tables in one call.
 """
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
@@ -30,7 +30,9 @@ class DocumentORM(Base):
     domain: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     metadata_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
-    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc)
+    )
     dual_use_risk: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
 
     # ------------------------------------------------------------------
@@ -79,7 +81,9 @@ class ThreatSignalORM(Base):
     explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
     dual_use_warning: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     requires_review: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc)
+    )
 
     @property
     def indicators(self) -> list[str]:

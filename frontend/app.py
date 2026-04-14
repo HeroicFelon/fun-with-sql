@@ -5,6 +5,10 @@ import streamlit as st
 
 API_BASE_URL = "http://127.0.0.1:8000"
 
+# UI display constants
+_MAX_TITLE_DISPLAY_LEN = 80
+_MAX_PROMPT_DISPLAY_LEN = 60
+
 st.set_page_config(page_title="Story Generator + OSINT Lab", page_icon="🔍", layout="wide")
 st.title("Story Generator + OSINT Intelligence Lab")
 
@@ -117,7 +121,7 @@ elif page == "Browse Stories":
         "Select a story to view",
         options=[s["id"] for s in stories],
         format_func=lambda sid: next(
-            f"[{s['status'].upper()}] {s['prompt'][:60]}{'...' if len(s['prompt']) > 60 else ''}"
+            f"[{s['status'].upper()}] {s['prompt'][:_MAX_PROMPT_DISPLAY_LEN]}{'...' if len(s['prompt']) > _MAX_PROMPT_DISPLAY_LEN else ''}"
             for s in stories
             if s["id"] == sid
         ),
@@ -274,7 +278,7 @@ elif page == "OSINT Dashboard":
             risk = doc.get("dual_use_risk")
             badge = _RISK_BADGE.get(risk, "—")
             with st.expander(
-                f"{badge} [{doc['source'].upper()}] {doc['title'][:80]}{'…' if len(doc['title']) > 80 else ''}",
+                f"{badge} [{doc['source'].upper()}] {doc['title'][:_MAX_TITLE_DISPLAY_LEN]}{'…' if len(doc['title']) > _MAX_TITLE_DISPLAY_LEN else ''}",
                 expanded=False,
             ):
                 meta_cols = st.columns(4)

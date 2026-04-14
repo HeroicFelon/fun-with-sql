@@ -207,11 +207,8 @@ class GetDashboardStatsUseCase:
         total_docs = await self._repository.count_documents()
         total_signals = await self._repository.count_signals()
 
-        # Severity breakdown
-        severity_counts: dict[str, int] = {}
-        for sev in ("critical", "high", "medium", "low", "none"):
-            docs = await self._repository.list_documents(severity=sev, limit=1000)
-            severity_counts[sev] = len(docs)
+        # Severity breakdown via a single GROUP BY query (no full table scan)
+        severity_counts = await self._repository.count_documents_by_severity()
 
         # Recent high-priority signals
         high_signals = await self._repository.list_signals(

@@ -6,7 +6,7 @@ research-intelligence pipeline. They are framework-agnostic: no SQLAlchemy,
 no FastAPI, no Celery imports are allowed here.
 """
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 
@@ -32,7 +32,7 @@ class RawDocument:
     keywords: list[str] = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
     id: UUID = field(default_factory=uuid4)
-    ingested_at: datetime = field(default_factory=datetime.utcnow)
+    ingested_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # Dual-use risk label set by the threat engine — None until classified
     dual_use_risk: str | None = None    # none | low | medium | high | critical
 
@@ -54,7 +54,7 @@ class ThreatSignal:
     indicators: list[str] = field(default_factory=list)
     explanation: str = ""
     id: UUID = field(default_factory=uuid4)
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     # Ethical / dual-use metadata following NLG ethics checklist guidance
     dual_use_warning: bool = False
     requires_review: bool = False

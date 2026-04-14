@@ -100,6 +100,22 @@ class AsyncDocumentRepository(DocumentRepositoryPort):
         result = await self._session.execute(select(func.count()).select_from(DocumentORM))
         return result.scalar_one()
 
+    async def count_documents_by_severity(self) -> dict[str, int]:
+        result = await self._session.execute(
+            select(
+                DocumentORM.dual_use_risk,
+                func.count().label("cnt"),
+            ).group_by(DocumentORM.dual_use_risk)
+        )
+        rows = result.all()
+        counts: dict[str, int] = {
+            "critical": 0, "high": 0, "medium": 0, "low": 0, "none": 0,
+        }
+        for row in rows:
+            key = row[0] if row[0] is not None else "none"
+            counts[key] = counts.get(key, 0) + row[1]
+        return counts
+
     # ------------------------------------------------------------------
     # Threat Signals
     # ------------------------------------------------------------------

@@ -72,6 +72,11 @@ class DocumentRepositoryPort(ABC):
     @abstractmethod
     async def count_documents(self) -> int: ...
 
+    @abstractmethod
+    async def count_documents_by_severity(self) -> dict[str, int]:
+        """Return a mapping of dual_use_risk label → document count."""
+        ...
+
     # ---- Threat Signals ----------------------------------------------------
 
     @abstractmethod

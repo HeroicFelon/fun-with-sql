@@ -103,6 +103,11 @@ _THRESHOLDS = [
     ("low", 1),
 ]
 
+# Minimum confidence value returned for any triggered signal.
+# Without this floor, very low-weight single matches would report 0 confidence,
+# which would mislead analysts into thinking the signal is unfounded.
+_MIN_CONFIDENCE = 0.05
+
 
 def _weighted_score(text: str, keywords: dict[str, int]) -> tuple[int, list[str]]:
     """Return (total_weight, matched_keywords) for *text*."""
@@ -129,7 +134,7 @@ def _confidence(score: int, max_possible: int) -> float:
         return 0.0
     raw = min(score / max_possible, 1.0)
     # Apply a simple sigmoid-like squash so very low scores stay near 0
-    return round(max(0.05, raw) if score >= 1 else 0.0, 3)
+    return round(max(_MIN_CONFIDENCE, raw) if score >= 1 else 0.0, 3)
 
 
 class KeywordDualUseClassifier(DualUseClassifierPort):
